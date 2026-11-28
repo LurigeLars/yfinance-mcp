@@ -33,7 +33,7 @@ if (-not $uv) {
 
 Push-Location $repoRoot
 try {
-    & $uv.Source sync --locked --python 3.12
+    & $uv.Source sync --locked --python 3.14
     if ($LASTEXITCODE -ne 0) {
         throw "Locked dependency installation failed."
     }
