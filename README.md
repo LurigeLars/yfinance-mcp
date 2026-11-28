@@ -409,7 +409,7 @@ node --test tests/gateway/*.test.mjs
 
 The repository runs:
 
-- CI on Python 3.12 and 3.13.
+- CI on Python 3.12, 3.13, and 3.14.
 - gateway tests.
 - static analysis.
 - CodeQL.
