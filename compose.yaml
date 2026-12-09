@@ -1,0 +1,42 @@
+services:
+  backend:
+    build: .
+    environment:
+      YFINANCE_MCP_HOST: 0.0.0.0
+      YFINANCE_MCP_ALLOW_NON_LOOPBACK: "1"
+    ports:
+      - "127.0.0.1:${YFINANCE_MCP_PUBLISHED_PORT:-0}:8772"
+    volumes:
+      - usage:/var/lib/yfinance-mcp
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "5m"
+        max-file: "2"
+    healthcheck:
+      # The existing MCP route returns 400 for GET without a session.
+      # This reaches the HTTP app without creating a session or reaching Yahoo.
+      test:
+        - CMD
+        - /app/.venv/bin/python
+        - -c
+        - >-
+          from http.client import HTTPConnection;
+          conn = HTTPConnection("127.0.0.1", 8772, timeout=2);
+          conn.request("GET", "/mcp", headers={"Accept": "text/event-stream"});
+          raise SystemExit(conn.getresponse().status != 400)
+      interval: 10s
+      timeout: 3s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  usage:

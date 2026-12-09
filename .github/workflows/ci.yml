@@ -47,3 +47,13 @@ jobs:
           node-version: "26"
       - name: Gateway tests
         run: node --test tests/gateway/*.test.mjs
+      - name: Build and verify the backend container
+        run: |
+          docker compose -p yfinance-ci build --no-cache
+          docker compose -p yfinance-ci up --wait --wait-timeout 60
+          address="$(docker compose -p yfinance-ci port backend 8772)"
+          [[ "$address" == 127.0.0.1:* ]]
+          YFINANCE_CONTAINER_PORT="${address##*:}" node --test --test-name-pattern 'container backend' tests/gateway/gateway.test.mjs
+      - name: Stop the CI container
+        if: always()
+        run: docker compose -p yfinance-ci down

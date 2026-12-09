@@ -336,6 +336,38 @@ Environment variables:
 
 A non-loopback host is rejected unless that opt-in is set.
 
+### Isolated Docker backend
+
+Use the standalone Compose file to test the Python HTTP backend alongside any
+existing host server or protected gateway. On Linux x86-64, build and start it
+with its own project name:
+
+```bash
+docker compose -p yfinance-pilot build --no-cache
+docker compose -p yfinance-pilot up --wait --wait-timeout 60
+docker compose -p yfinance-pilot port backend 8772
+```
+
+Connect a local Streamable HTTP client to `http://<reported-loopback-address>/mcp`.
+Compose allocates a host port automatically. Set `YFINANCE_MCP_PUBLISHED_PORT`
+to a free port if a local client needs a stable address. Keep the backend on a
+trusted network. It has no client authentication of its own.
+
+The image uses the existing HTTP entry point, digest-pinned base images and
+locked runtime dependencies. Compose runs it as a non-root user with a
+read-only root filesystem, a temporary cache and bounded stdout/stderr logs.
+Docker checks the MCP route without opening a session or querying Yahoo.
+The `usage` volume stores the existing metadata-only SQLite aggregates and
+survives container restart and recreation. Keep separate volumes for distinct
+instances. Before a production migration, take a consistent SQLite backup from
+the current host, verify a restore to a separate volume and keep one active
+writer. Market-data caches can be rebuilt.
+
+To reverse the isolated test, run `docker compose -p yfinance-pilot down`. This
+removes the pilot endpoint and retains the usage volume. The host task and
+protected gateway are outside the pilot project. A later gateway upstream
+change needs its own cutover, with the previous upstream ready to restore.
+
 ### Windows background task
 
 The included installer creates a per-user, limited-privilege Scheduled Task and keeps
@@ -361,8 +393,31 @@ client negotiation depends on the client version.
 
 ## Protected remote gateway
 
-The optional Docker/Cloudflare gateway uses the shared local-only `dockerlocal-gateway:node-26.15.0-r3` image. Provision it first with the reviewed `build-gateway-runtime.ps1` in [Docker-MCP](https://github.com/LurigeLars/Docker-MCP) (pinned Node base, Alpine security upgrades, npm removed, immutable Scout review). The image is never pulled from a registry. Independent deployments can build and review that same versioned image locally from the recipe before starting Compose; normal non-Docker MCP operation is unchanged.
+The optional Docker/Cloudflare gateway uses the shared local-only
+`dockerlocal-gateway:node-26.15.0-r3` image. The gateway source shipped here is
+mounted into that Node runtime. Provision the runtime before starting
+`compose.public.yaml`. The current upstream in this Compose file is the host
+server, so the isolated backend above needs no gateway changes.
 
+The r3 runtime's
+[Dockerfile](https://github.com/LurigeLars/Docker-MCP/blob/2a6edc305aaae7159d6b2f166ef9ecc5c94c8c1d/Dockerfile.gateway)
+and [Windows build and review script](https://github.com/LurigeLars/Docker-MCP/blob/2a6edc305aaae7159d6b2f166ef9ecc5c94c8c1d/build-gateway-runtime.ps1)
+are owned by Docker-MCP. On a clean Linux host, use that exact source revision
+of Docker-MCP and the same Dockerfile to build a candidate with no local image
+dependency. From the clean Docker-MCP checkout:
+
+```bash
+docker build --no-cache --pull \
+  --build-arg "GATEWAY_DOCKERFILE_SHA256=$(sha256sum Dockerfile.gateway | cut -d ' ' -f 1)" \
+  --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+  --tag yfinance-gateway-review:node-26.15.0-r3 - < Dockerfile.gateway
+```
+
+Review the candidate by immutable image ID using the same Scout gate and VEX
+file as the Windows script. After review, apply the expected local tag to that
+ID and start the protected gateway with its own local Access configuration.
+The image is never pulled from a registry. Alpine upgrades come from the
+package repositories at build time, so record the actual reviewed image ID.
 
 Do not expose the unauthenticated Python MCP HTTP endpoint directly to the Internet.
 
