@@ -23,8 +23,8 @@ services:
         max-size: "5m"
         max-file: "2"
     healthcheck:
-      # The existing MCP route returns 400 for GET without a session.
-      # This reaches the HTTP app without creating a session or reaching Yahoo.
+      # /healthz answers without creating an MCP session or reaching Yahoo,
+      # and its probes are kept out of the access log.
       test:
         - CMD
         - /app/.venv/bin/python
@@ -32,11 +32,13 @@ services:
         - >-
           from http.client import HTTPConnection;
           conn = HTTPConnection("127.0.0.1", 8772, timeout=2);
-          conn.request("GET", "/mcp", headers={"Accept": "text/event-stream"});
-          raise SystemExit(conn.getresponse().status != 400)
-      interval: 10s
+          conn.request("GET", "/healthz");
+          raise SystemExit(conn.getresponse().status != 200)
+      # Fast probes only while starting (keeps `up --wait` quick), then every 30s.
+      interval: 30s
       timeout: 3s
       start_period: 15s
+      start_interval: 2s
       retries: 3
 
 volumes:

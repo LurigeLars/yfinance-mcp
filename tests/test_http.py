@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 import yfinance_mcp.http as http_runtime
@@ -103,3 +105,60 @@ def test_actual_http_transport_across_protocol_eras(monkeypatch: pytest.MonkeyPa
                     assert names == baseline
 
     asyncio.run(run())
+
+
+def _asgi_get(app: object, path: str) -> tuple[int, bytes]:
+    import asyncio
+
+    messages: list[dict[str, object]] = []
+
+    async def receive() -> dict[str, object]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message: dict[str, object]) -> None:
+        messages.append(message)
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+        "method": "GET", "scheme": "http", "path": path, "raw_path": path.encode(),
+        "query_string": b"", "root_path": "", "headers": [(b"host", b"test")],
+        "client": ("127.0.0.1", 1), "server": ("test", 80),
+    }
+    asyncio.run(app(scope, receive, send))  # type: ignore[operator]
+    status = next(m["status"] for m in messages if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.response.body")
+    return int(status), body  # type: ignore[arg-type]
+
+
+def test_health_route_answers_without_session() -> None:
+    from yfinance_mcp import server
+
+    app = server.mcp.http_app(transport="streamable-http", path="/mcp")
+
+    assert _asgi_get(app, http_runtime.HEALTH_PATH) == (200, b"ok")
+
+
+def _access_record(path: str) -> logging.LogRecord:
+    return logging.LogRecord(
+        "uvicorn.access", logging.INFO, __file__, 0,
+        '%s - "%s %s HTTP/%s" %d', ("127.0.0.1:1", "GET", path, "1.1", 200), None,
+    )
+
+
+def test_access_log_drops_only_health_probes() -> None:
+    log_filter = http_runtime._HealthAccessLogFilter()
+
+    assert not log_filter.filter(_access_record("/healthz"))
+    assert not log_filter.filter(_access_record("/healthz?probe=1"))
+    assert log_filter.filter(_access_record("/mcp"))
+    assert log_filter.filter(_access_record("/healthz-other"))
+
+
+def test_main_installs_health_log_filter_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(http_runtime.mcp, "run", lambda **_: None)
+    access_logger = logging.getLogger("uvicorn.access")
+
+    http_runtime.main()
+    http_runtime.main()
+
+    assert access_logger.filters.count(http_runtime._health_filter) == 1

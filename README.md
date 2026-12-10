@@ -336,6 +336,10 @@ Environment variables:
 
 A non-loopback host is rejected unless that opt-in is set.
 
+`GET /healthz` returns `200 ok` for liveness probes. It opens no MCP session,
+makes no Yahoo request and is left out of the access log, so a frequent probe
+does not flood the logs. The protected gateway forwards only `/mcp`.
+
 ### Isolated Docker backend
 
 Use the standalone Compose file to test the Python HTTP backend alongside any
@@ -356,7 +360,8 @@ trusted network. It has no client authentication of its own.
 The image uses the existing HTTP entry point, digest-pinned base images and
 locked runtime dependencies. Compose runs it as a non-root user with a
 read-only root filesystem, a temporary cache and bounded stdout/stderr logs.
-Docker checks the MCP route without opening a session or querying Yahoo.
+Docker probes `/healthz` every 2 seconds while the container starts and every
+30 seconds after that; the probe is not written to the access log.
 The `usage` volume stores the existing metadata-only SQLite aggregates and
 survives container restart and recreation. Keep separate volumes for distinct
 instances. Before a production migration, take a consistent SQLite backup from
