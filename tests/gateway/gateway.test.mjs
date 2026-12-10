@@ -85,6 +85,91 @@ test('a failing certs endpoint is fetched at most once per 30 seconds', async ()
   assert.equal(calls, 1);
 });
 
+test('container backend works through the authenticated gateway', {
+  skip: !process.env.YFINANCE_CONTAINER_PORT,
+  timeout: 15000,
+}, async t => {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const kid = 'container-test';
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid };
+  const token = makeJwt(privateKey, kid, {
+    aud: [validEnv.ACCESS_AUD],
+    iss: `https://${validEnv.ACCESS_TEAM_DOMAIN}`,
+    email: validEnv.ACCESS_ALLOWED_EMAILS,
+    exp: Math.floor(Date.now() / 1000) + 60,
+  });
+  const gateway = createGatewayServer({
+    ...validEnv,
+    UPSTREAM_HOST: '127.0.0.1',
+    UPSTREAM_PORT: process.env.YFINANCE_CONTAINER_PORT,
+  }, { fetch: async () => Response.json({ keys: [jwk] }) });
+  await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
+  t.after(() => gateway.close());
+
+  const url = `http://127.0.0.1:${gateway.address().port}/mcp`;
+  const headers = {
+    accept: 'application/json, text/event-stream',
+    'content-type': 'application/json',
+  };
+  const post = (message, requestHeaders) => fetch(url, {
+    method: 'POST',
+    headers: requestHeaders,
+    body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+    signal: AbortSignal.timeout(5000),
+  });
+  const readResult = async response => {
+    assert.equal(response.status, 200);
+    if (response.headers.get('content-type').includes('text/event-stream')) {
+      const event = (await response.text()).split('\n').find(line => line.startsWith('data: '));
+      assert.ok(event);
+      return JSON.parse(event.slice(6));
+    }
+    return response.json();
+  };
+  const denied = await post({ id: 1, method: 'tools/list' }, headers);
+  assert.equal(denied.status, 403);
+  await denied.text();
+
+  headers['cf-access-jwt-assertion'] = token;
+  const initialized = await post({
+    id: 2,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'container-test', version: '1' },
+    },
+  }, headers);
+  const sessionId = initialized.headers.get('mcp-session-id');
+  assert.ok(sessionId);
+  const setup = await readResult(initialized);
+  assert.ok(setup.result.serverInfo.name);
+  headers['mcp-session-id'] = sessionId;
+  headers['mcp-protocol-version'] = setup.result.protocolVersion;
+  const notification = await post({ method: 'notifications/initialized' }, headers);
+  assert.equal(notification.status, 202);
+  await notification.text();
+
+  const listed = await readResult(await post({ id: 3, method: 'tools/list' }, headers));
+  assert.ok(listed.result.tools.some(tool => tool.name === 'option_expirations'));
+  const blocked = await readResult(await post({
+    id: 4, method: 'tools/call', params: { name: 'not_public', arguments: {} },
+  }, headers));
+  assert.equal(blocked.error.code, -32601);
+  const invalid = await readResult(await post({
+    id: 5, method: 'tools/call', params: { name: 'option_expirations', arguments: { symbol: '' } },
+  }, headers));
+  assert.equal(invalid.result.isError, true);
+  const usage = await readResult(await post({
+    id: 6, method: 'tools/call',
+    params: { name: 'tool_usage', arguments: { days: 1, limit: 1, tool: 'option_expirations' } },
+  }, headers));
+  assert.equal(usage.result.isError, false);
+  const report = usage.result.structuredContent ?? JSON.parse(usage.result.content[0].text);
+  assert.equal(report.success, true);
+  assert.ok(report.recorded_calls >= 1);
+});
+
 test('Access verifier checks signature, audience, issuer and allowed email', async () => {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const kid = 'test-key';
