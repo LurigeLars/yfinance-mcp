@@ -360,7 +360,8 @@ trusted network. It has no client authentication of its own.
 The image uses the existing HTTP entry point, digest-pinned base images and
 locked runtime dependencies. Compose runs it as a non-root user with a
 read-only root filesystem, a temporary cache and bounded stdout/stderr logs.
-Docker probes `/healthz` every 10 seconds; the probe is not written to the access log.
+Docker probes `/healthz` every 2 seconds while the container starts and every
+30 seconds after that; the probe is not written to the access log.
 The `usage` volume stores the existing metadata-only SQLite aggregates and
 survives container restart and recreation. Keep separate volumes for distinct
 instances. Before a production migration, take a consistent SQLite backup from
