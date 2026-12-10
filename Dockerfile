@@ -16,6 +16,7 @@ USER 0:0
 WORKDIR /app
 ENV HOME=/tmp \
     LOCALAPPDATA=/var/lib/yfinance-mcp \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 # Use the vendor RPM transaction to remove pip and its vendored code from the runtime.
@@ -26,5 +27,6 @@ RUN --mount=type=bind,from=rpm-tools,source=/,target=/rpm-tools \
 RUN ["/usr/sbin/python3", "-c", "\nimport os\nfrom pathlib import Path\nroot = Path('/var/lib/yfinance-mcp')\nfor path in (root, root / 'yfinance-mcp'):\n    path.mkdir(mode=0o700)\n    os.chown(path, 10001, 10001)"]
 COPY --from=build /app/.venv /app/.venv
 USER 10001:10001
+RUN ["/app/.venv/bin/python", "-c", "import ssl; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0"]
 EXPOSE 8772
 CMD ["/app/.venv/bin/yfinance-mcp-http"]
