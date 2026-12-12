@@ -6,8 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
-    "fastmcp==4.2.6",
-    "pandas>=3.1.1,<4",
+    "fastmcp==4.2.7",
+    "pandas>=3.1.2,<4",
     "yfinance>=1.8.0,<2",
 ]
 
